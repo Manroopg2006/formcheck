@@ -6,30 +6,15 @@ mp_pose = mp.solutions.pose
 mp_drawing = mp.solutions.drawing_utils
 pose = mp_pose.Pose()
 
-
-def calculate_angle(a, b, c):
-    """
-    Calculates the angle at point b, formed by points a-b-c.
-    a, b, c are each [x, y] coordinates.
-    """
-    a = np.array(a)
-    b = np.array(b)
-    c = np.array(c)
-
-    radians = np.arctan2(c[1]-b[1], c[0]-b[0]) - np.arctan2(a[1]-b[1], a[0]-b[0])
-    angle = np.abs(radians * 180.0 / np.pi)
-
-    if angle > 180.0:
-        angle = 360 - angle
-
-    return angle
-
-
 cap = cv2.VideoCapture(0)
 
-# Rep counter state — initialized once, before the loop
 counter = 0
 stage = None
+
+# Tune this if detection feels too strict or too loose.
+# Print the ratio on screen (already done below) and watch what
+# value you get standing normally vs. legs fully spread.
+SPREAD_THRESHOLD = 1.7
 
 while cap.isOpened():
     ret, frame = cap.read()
@@ -42,30 +27,39 @@ while cap.isOpened():
     if results.pose_landmarks:
         landmarks = results.pose_landmarks.landmark
 
-        hip = [landmarks[mp_pose.PoseLandmark.LEFT_HIP.value].x,
-               landmarks[mp_pose.PoseLandmark.LEFT_HIP.value].y]
+        left_wrist = landmarks[mp_pose.PoseLandmark.LEFT_WRIST.value]
+        right_wrist = landmarks[mp_pose.PoseLandmark.RIGHT_WRIST.value]
+        left_shoulder = landmarks[mp_pose.PoseLandmark.LEFT_SHOULDER.value]
+        right_shoulder = landmarks[mp_pose.PoseLandmark.RIGHT_SHOULDER.value]
+        left_ankle = landmarks[mp_pose.PoseLandmark.LEFT_ANKLE.value]
+        right_ankle = landmarks[mp_pose.PoseLandmark.RIGHT_ANKLE.value]
+        left_hip = landmarks[mp_pose.PoseLandmark.LEFT_HIP.value]
+        right_hip = landmarks[mp_pose.PoseLandmark.RIGHT_HIP.value]
 
-        knee = [landmarks[mp_pose.PoseLandmark.LEFT_KNEE.value].x,
-                landmarks[mp_pose.PoseLandmark.LEFT_KNEE.value].y]
+        # Arms up = both wrists above both shoulders
+        # (y decreases going up in image coordinates)
+        arms_up = (left_wrist.y < left_shoulder.y) and (right_wrist.y < right_shoulder.y)
 
-        ankle = [landmarks[mp_pose.PoseLandmark.LEFT_ANKLE.value].x,
-                 landmarks[mp_pose.PoseLandmark.LEFT_ANKLE.value].y]
-
-        knee_angle = calculate_angle(hip, knee, ankle)
+        # Legs apart = ankle distance clearly wider than hip distance
+        ankle_dist = abs(left_ankle.x - right_ankle.x)
+        hip_dist = abs(left_hip.x - right_hip.x)
+        spread_ratio = ankle_dist / hip_dist if hip_dist > 0 else 0
+        legs_apart = spread_ratio > SPREAD_THRESHOLD
 
         # Rep counting logic
-        if knee_angle > 160:
-            stage = "up"
-        if knee_angle < 100 and stage == "up":
-            stage = "down"
+        if arms_up and legs_apart:
+            stage = "open"
+        if not arms_up and not legs_apart and stage == "open":
+            stage = "closed"
             counter += 1
 
-        # Draw angle at the knee
+        # Debug readout - helps you tune SPREAD_THRESHOLD.
+        # Watch this number: note its value standing normally
+        # vs. fully spread, then set the threshold in between.
         h, w, _ = frame.shape
-        knee_pixel = tuple(np.multiply(knee, [w, h]).astype(int))
-        cv2.putText(frame, str(int(knee_angle)),
-                    knee_pixel,
-                    cv2.FONT_HERSHEY_SIMPLEX, 1,
+        cv2.putText(frame, f"ratio: {spread_ratio:.2f}",
+                    (10, h - 20),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7,
                     (255, 255, 255), 2, cv2.LINE_AA)
 
         # Status box
